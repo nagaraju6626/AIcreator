@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Clock, CheckCircle2, PlayCircle, Lock, BookOpen, Send, Sparkles, Target, MonitorPlay, ExternalLink, RefreshCw } from 'lucide-react';
 import { useJourney } from '../../context/JourneyContext';
 import { COURSES } from '../../data/courses';
+import { fetchYouTubeRecommendations, type YouTubeVideo } from '../../services/youtube';
 
 export default function CourseDetail() {
   const { courseId } = useParams();
-  const navigate = useNavigate();
   const { journey, updateJourney } = useJourney();
   const course = COURSES.find(c => c.id === courseId);
 
@@ -17,7 +17,7 @@ export default function CourseDetail() {
   const [feedback, setFeedback] = useState<any>(null);
   
   // YouTube states
-  const [youtubeVideos, setYoutubeVideos] = useState<any[]>([]);
+  const [youtubeVideos, setYoutubeVideos] = useState<YouTubeVideo[]>([]);
   const [isLoadingVideos, setIsLoadingVideos] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
@@ -30,28 +30,17 @@ export default function CourseDetail() {
       setIsLoadingVideos(true);
       setVideoError(null);
       try {
-        const response = await fetch('http://localhost:8000/api/v1/youtube/recommendations', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            niche: journey.selectedNiche,
-            interests: journey.interests || [],
-            skills: [...(journey.skills || []), ...(course?.tags || [])],
-            audience: journey.audience || [],
-            platform: journey.platform || [],
-            content_type: journey.contentType || [],
-            goal: journey.goal || [],
-            current_topic: course?.title
-          })
+        const videos = await fetchYouTubeRecommendations({
+          niche: journey.selectedNiche,
+          interests: journey.interests || [],
+          skills: [...(journey.skills || []), ...(course?.skills || [])],
+          audience: journey.audience || [],
+          platform: journey.platform || [],
+          content_type: journey.contentType || [],
+          goal: journey.goal || [],
+          current_topic: course?.title
         });
-        
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.detail || 'Video recommendations are temporarily unavailable.');
-        }
-        
-        const data = await response.json();
-        setYoutubeVideos(data);
+        setYoutubeVideos(videos);
       } catch (err: any) {
         setVideoError(err.message || 'Failed to load videos');
       } finally {

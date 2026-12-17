@@ -1,11 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Upload, ArrowRight, Video, Camera, ShieldCheck, CheckCircle } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { API_BASE_URL } from '../../services/youtube';
 
 export default function ConnectAccounts() {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const [igStatus, setIgStatus] = useState<any>({ connected: false });
   const [isLoading, setIsLoading] = useState(true);
 
@@ -16,7 +15,7 @@ export default function ConnectAccounts() {
     // Fetch Instagram connection status on load
     const fetchStatus = async () => {
       try {
-        const response = await fetch('http://localhost:8000/api/oauth/instagram/status', {
+        const response = await fetch(`${API_BASE_URL}/api/oauth/instagram/status`, {
           headers: {
             'Authorization': `Bearer ${token}`
           }
@@ -43,7 +42,7 @@ export default function ConnectAccounts() {
   const handleInstagramConnect = async () => {
     try {
       // 1. Get the OAuth redirect URL from the backend
-      const response = await fetch('http://localhost:8000/api/oauth/instagram/login', {
+      const response = await fetch(`${API_BASE_URL}/api/oauth/instagram/login`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }

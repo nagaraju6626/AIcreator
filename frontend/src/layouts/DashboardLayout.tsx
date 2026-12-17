@@ -1,10 +1,18 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { 
-  Home, Compass, BookOpen, Sparkles, Lightbulb, 
-  FlaskConical, TrendingUp, Settings, LogOut, 
-  Search, Bell, Sun, ChevronDown, Link as LinkIcon, BarChart2, Users, Flame, Bot
+  Home, Compass, Lightbulb, 
+  TrendingUp, Settings, LogOut, 
+  Search, Bell, Sun, ChevronDown, Link as LinkIcon, BarChart2, Users, Flame, Bot,
+  type LucideIcon
 } from 'lucide-react';
+
+interface NavItem {
+  name: string;
+  path: string;
+  icon?: LucideIcon | null;
+  img?: string;
+}
 
 export default function DashboardLayout({ type }: { type: 'beginner' | 'creator' }) {
   const { logout } = useAuth();
@@ -16,7 +24,7 @@ export default function DashboardLayout({ type }: { type: 'beginner' | 'creator'
     navigate('/');
   };
 
-  const beginnerNav = [
+  const beginnerNav: NavItem[] = [
     { name: 'Home', path: '/beginner/dashboard', icon: Home },
     { name: 'My Journey', path: '/beginner/journey', icon: Compass },
     { name: 'Find My Niche', path: '/beginner/niche', icon: null, img: '/images/target_icon.jpg' },
@@ -27,7 +35,7 @@ export default function DashboardLayout({ type }: { type: 'beginner' | 'creator'
     { name: 'Improve & Grow', path: '/beginner/improve', icon: null, img: '/images/chart_icon.jpg' },
   ];
 
-  const creatorNav = [
+  const creatorNav: NavItem[] = [
     { name: 'Dashboard', path: '/creator/dashboard', icon: Home },
     { name: 'Connect Accounts', path: '/creator/connect', icon: LinkIcon },
     { name: 'Content Analytics', path: '/creator/analytics', icon: BarChart2 },

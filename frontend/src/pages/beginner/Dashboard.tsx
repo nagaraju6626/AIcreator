@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { 
-  ArrowRight, Compass, BookOpen, Sparkles, Lightbulb, 
-  Check, Target, PenTool, Edit3, Video, TrendingUp, MonitorPlay
+  ArrowRight, BookOpen, Sparkles, Lightbulb, 
+  Check, Target, Edit3, Video, TrendingUp, MonitorPlay
 } from 'lucide-react';
 import { useJourney } from '../../context/JourneyContext';
 

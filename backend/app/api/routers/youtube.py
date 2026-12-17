@@ -1,10 +1,14 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import os
+import html
+import logging
 import httpx
 from typing import List, Optional
 import isodate
+from app.core.config import settings
 
+logger = logging.getLogger("creatorpath.youtube")
 router = APIRouter()
 
 class YouTubeSearchRequest(BaseModel):
@@ -16,7 +20,9 @@ class YouTubeSearchRequest(BaseModel):
     content_type: Optional[List[str]] = []
     goal: Optional[List[str]] = []
     current_topic: Optional[str] = None
-    
+    learning_level: Optional[str] = None
+    video_type: Optional[str] = None
+
 class YouTubeVideo(BaseModel):
     id: str
     title: str
@@ -26,29 +32,33 @@ class YouTubeVideo(BaseModel):
     duration: str
     publishedAt: str
     relevanceReason: str
+    level: Optional[str] = "Beginner"
+    category: Optional[str] = "Learn My Niche"
 
 def build_search_query(req: YouTubeSearchRequest) -> str:
     query_parts = []
     
     if req.current_topic:
-        query_parts.append(req.current_topic)
+        query_parts.append(req.current_topic.strip())
     
-    if req.platform and len(req.platform) > 0:
-        query_parts.append(req.platform[0])
-    
-    if req.niche:
-        query_parts.append(req.niche)
-    elif req.interests and len(req.interests) > 0:
-        query_parts.append(req.interests[0])
+    if req.niche and req.niche.strip():
+        query_parts.append(req.niche.strip())
+    elif req.interests and len(req.interests) > 0 and req.interests[0]:
+        query_parts.append(req.interests[0].strip())
+
+    if req.video_type == "content_creation":
+        query_parts.append("content creation video editing")
+    elif req.video_type == "youtube_growth":
+        query_parts.append("grow youtube channel audience")
+    elif req.video_type == "niche":
+        query_parts.append("complete tutorial")
+
+    if req.learning_level and req.learning_level.lower() != "all" and req.learning_level.lower() != "all levels":
+        query_parts.append(f"for {req.learning_level.lower()}s")
+    else:
+        query_parts.append("for beginners")
         
-    if req.audience and len(req.audience) > 0:
-        if "beginners" not in req.audience[0].lower():
-            query_parts.append(req.audience[0])
-    
-    if not query_parts:
-        return "content creation for beginners"
-        
-    return " ".join(query_parts) + " for beginners"
+    return " ".join(query_parts)
 
 def get_relevance_reason(req: YouTubeSearchRequest) -> str:
     if req.current_topic:
@@ -57,7 +67,7 @@ def get_relevance_reason(req: YouTubeSearchRequest) -> str:
     if req.niche:
         return f"Recommended because it matches your {req.niche} niche."
     
-    if req.platform and len(req.platform) > 0:
+    if req.platform and len(req.platform) > 0 and req.platform[0]:
         return f"Recommended because it helps you grow on {req.platform[0]}."
         
     return "Recommended for your creator journey."
@@ -74,34 +84,72 @@ def parse_iso_duration(iso_duration: str) -> str:
             minutes = minutes % 60
             return f"{hours}:{minutes:02d}:{seconds:02d}"
         return f"{minutes}:{seconds:02d}"
-    except:
+    except Exception:
         return "10:00"
 
-from app.core.config import settings
+def _handle_youtube_http_error(resp: httpx.Response):
+    """Parses Google API error response and raises an informative HTTPException."""
+    try:
+        error_obj = resp.json().get("error", {})
+        message = error_obj.get("message", "")
+        errors = error_obj.get("errors", [])
+        reasons = [e.get("reason", "") for e in errors if isinstance(e, dict)]
+        
+        logger.error(f"YouTube Data API error ({resp.status_code}): {message} | Reasons: {reasons}")
+        
+        if "quotaExceeded" in reasons or "dailyLimitExceeded" in reasons or "quota" in message.lower():
+            raise HTTPException(
+                status_code=429,
+                detail="YouTube API daily quota exceeded. Please try again tomorrow or update your API key."
+            )
+        if "keyInvalid" in reasons or "badRequest" in reasons and "API key" in message:
+            raise HTTPException(
+                status_code=500,
+                detail="Configured YouTube API key is invalid. Please check your backend YOUTUBE_API_KEY."
+            )
+        raise HTTPException(
+            status_code=resp.status_code,
+            detail=f"YouTube API error: {message or 'Service returned error'}"
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error(f"YouTube Data API error ({resp.status_code}): {resp.text}")
+        raise HTTPException(
+            status_code=502,
+            detail=f"YouTube API returned error status {resp.status_code}."
+        )
 
 @router.post("/recommendations", response_model=List[YouTubeVideo])
 async def get_youtube_recommendations(req: YouTubeSearchRequest):
     api_key = settings.YOUTUBE_API_KEY
     
     if not api_key:
-        raise HTTPException(status_code=503, detail="Personalized YouTube recommendations require a YouTube API connection.")
+        logger.warning("YouTube API request rejected: YOUTUBE_API_KEY is not configured in backend environment")
+        raise HTTPException(
+            status_code=503,
+            detail="Personalized YouTube recommendations require a configured YouTube API key."
+        )
         
     query = build_search_query(req)
+    logger.info(f"Generating YouTube recommendations for query: '{query}'")
     
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=10.0) as client:
             # Step 1: Search for candidate videos
             search_url = "https://www.googleapis.com/youtube/v3/search"
             search_params = {
                 "part": "snippet",
                 "q": query,
                 "type": "video",
-                "maxResults": 10,
+                "maxResults": 15,
                 "relevanceLanguage": "en",
                 "key": api_key
             }
             search_resp = await client.get(search_url, params=search_params)
-            search_resp.raise_for_status()
+            if search_resp.is_error:
+                _handle_youtube_http_error(search_resp)
+                
             search_data = search_resp.json()
             
             video_ids = []
@@ -111,6 +159,7 @@ async def get_youtube_recommendations(req: YouTubeSearchRequest):
                     video_ids.append(vid)
                     
             if not video_ids:
+                logger.info(f"No video IDs returned for query: '{query}'")
                 return []
                 
             # Step 2: Validate video availability and get duration
@@ -122,7 +171,9 @@ async def get_youtube_recommendations(req: YouTubeSearchRequest):
             }
             
             videos_resp = await client.get(videos_url, params=videos_params)
-            videos_resp.raise_for_status()
+            if videos_resp.is_error:
+                _handle_youtube_http_error(videos_resp)
+                
             videos_data = videos_resp.json()
             
             valid_videos = []
@@ -143,34 +194,73 @@ async def get_youtube_recommendations(req: YouTubeSearchRequest):
                 formatted_duration = parse_iso_duration(iso_duration)
                 
                 vid_id = item.get("id", "")
-                title = snippet.get("title", "")
-                channel = snippet.get("channelTitle", "")
+                title = html.unescape(snippet.get("title", ""))
+                channel = html.unescape(snippet.get("channelTitle", ""))
                 published_at = snippet.get("publishedAt", "")
-                privacy_status = status.get("privacyStatus")
-                embeddable = status.get("embeddable")
-                video_url = f"https://www.youtube.com/watch?v={vid_id}"
-
-                # Safely print ASCII for debugging
-                print(f"[YouTube Recommendation] video_id: {vid_id}, privacy: {privacy_status}, embeddable: {embeddable}, url: {video_url}")
                 
+                # Get best thumbnail available
+                thumbs = snippet.get("thumbnails", {})
+                thumbnail_url = (
+                    thumbs.get("medium", {}).get("url")
+                    or thumbs.get("high", {}).get("url")
+                    or thumbs.get("default", {}).get("url")
+                    or f"https://i.ytimg.com/vi/{vid_id}/mqdefault.jpg"
+                )
+                
+                # Log safely for Windows console (escaped ASCII)
+                safe_title = title.encode('ascii', 'replace').decode('ascii')
+                logger.debug(f"[YouTube Video] id={vid_id}, title={safe_title}")
+                
+                video_lvl = req.learning_level if (req.learning_level and req.learning_level.lower() != "all" and req.learning_level.lower() != "all levels") else "Beginner"
+                video_cat = "Content Creation" if req.video_type == "content_creation" else ("YouTube Growth" if req.video_type == "youtube_growth" else "Learn My Niche")
+
                 valid_videos.append(YouTubeVideo(
                     id=vid_id,
                     title=title,
                     channelTitle=channel,
-                    thumbnailUrl=snippet.get("thumbnails", {}).get("medium", {}).get("url", ""),
+                    thumbnailUrl=thumbnail_url,
                     description=snippet.get("description", ""),
                     duration=formatted_duration,
                     publishedAt=published_at,
-                    relevanceReason=get_relevance_reason(req)
+                    relevanceReason=get_relevance_reason(req),
+                    level=video_lvl,
+                    category=video_cat
                 ))
             
-            # Rank/sort could be applied here if needed.
-            # Right now we rely on YouTube's inherent relevance ranking for the query.
-            return valid_videos[:6] # Return top 6 highly relevant, validated videos
+            logger.info(f"Successfully processed {len(valid_videos)} valid videos for query: '{query}'")
+            return valid_videos[:12]
             
-    except httpx.HTTPStatusError as exc:
-        print(f"YouTube API HTTP Error: {exc}")
-        raise HTTPException(status_code=503, detail="Unable to load YouTube recommendations right now.")
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        logger.error(f"Timeout while calling YouTube API for query: '{query}'")
+        raise HTTPException(
+            status_code=504,
+            detail="Request to YouTube API timed out. Please try again."
+        )
+    except httpx.RequestError as exc:
+        logger.error(f"Network error calling YouTube API: {exc}")
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to reach YouTube service. Please verify network connectivity."
+        )
     except Exception as e:
-        print(f"YouTube API Error: {e}")
-        raise HTTPException(status_code=503, detail="Unable to load YouTube recommendations right now.")
+        logger.error(f"Unexpected error in YouTube recommendations: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail="An unexpected error occurred while fetching video recommendations."
+        )
+
+@router.get("/recommendations", response_model=List[YouTubeVideo])
+async def get_youtube_recommendations_get(
+    niche: Optional[str] = None,
+    current_topic: Optional[str] = None,
+    platform: Optional[str] = None
+):
+    """GET variant of recommendations endpoint for convenient testing via browser / docs."""
+    req = YouTubeSearchRequest(
+        niche=niche,
+        current_topic=current_topic,
+        platform=[platform] if platform else []
+    )
+    return await get_youtube_recommendations(req)
